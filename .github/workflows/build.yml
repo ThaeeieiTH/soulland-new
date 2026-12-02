@@ -1,0 +1,56 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # เลือก zip โปรเจกต์ที่อัปโหลดล่าสุดอัตโนมัติ (ชื่ออะไรก็ได้ ไม่ต้องแก้ไฟล์นี้อีก)
+      # zip ที่ไม่มี gradlew (เช่น zip ที่มีแต่ไฟล์ jar) จะถูกข้าม
+      - name: prepare project
+        id: prep
+        run: |
+          BEST=""; BEST_T=0
+          while IFS= read -r -d '' f; do
+            if unzip -l "$f" 2>/dev/null | grep -q "gradlew$"; then
+              t=$(git log -1 --format=%ct -- "$f")
+              t=${t:-0}
+              if [ "$t" -ge "$BEST_T" ]; then BEST="$f"; BEST_T="$t"; fi
+            fi
+          done < <(find . -maxdepth 1 -name '*.zip' -print0)
+          if [ -n "$BEST" ]; then
+            echo "Using: $BEST"
+            rm -rf proj && mkdir proj
+            unzip -q "$BEST" -d proj
+            D=$(find proj -maxdepth 3 -name gradlew -printf '%h\n' | head -n1)
+            echo "dir=$D" >> "$GITHUB_OUTPUT"
+          elif [ -f gradlew ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "ไม่พบ zip โปรเจกต์หรือ gradlew ใน repo"; exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 25
+
+      - name: build
+        working-directory: ${{ steps.prep.outputs.dir }}
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soulland-jar-${{ github.run_number }}
+          path: |
+            ${{ steps.prep.outputs.dir }}/build/libs/*.jar
+            !${{ steps.prep.outputs.dir }}/build/libs/*-sources.jar
+            
